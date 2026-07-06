@@ -29,6 +29,26 @@ node proxy.mjs
 | `PROXY_PORT` | `8792` | 监听端口 |
 | `PROXY_AUTH_TOKEN` | 空 | 鉴权 token，为空则不鉴权 |
 | `CLAUDE_CWD` | `./` | claude -p 的工作目录（会读取该目录下的 CLAUDE.md） |
+| `CACHE_PROXY_URL` | 空 | 把 spawn 出来的 `claude -p` 的上游流量指向一个缓存代理（见下）。为空 = 直连 Anthropic，不改行为 |
+
+## 省额度：接缓存代理（命中提示缓存 + 1 小时 TTL）
+
+如果觉得额度烧得快，问题不在 claude-proxy 这层——它只是把 messages 拼成文本喂给 `claude -p`。**真正发给 Anthropic 的请求、以及上面的 `cache_control` 缓存标记，是 `claude -p`（Claude Code CLI）自己打的**，claude-proxy 碰不到。
+
+Claude Code 每次请求的前缀（system prompt + 工具定义）本该被提示缓存命中，但 CC 自带一些不稳定因素（版本指纹、工具排序、session 身份）会让前缀每次都变，导致缓存 miss、重复付全价 input。另外默认缓存 TTL 只有 5 分钟，聊天里两轮之间隔久一点就过期。
+
+解法：在 `claude -p` 和 Anthropic 之间插一层缓存代理 [`claude-code-cache-fix`](https://github.com/cnighswonger/claude-code-cache-fix)。它把前缀归一化（命中率 82%→95%），并默认把 `cache_control` 的 TTL 打成 **1 小时**（`CACHE_FIX_TTL_MAIN` / `CACHE_FIX_TTL_SUBAGENT` 默认 `1h`）。
+
+```bash
+# 1. 起 cache-fix 代理（默认 127.0.0.1:9801，默认就是 1h TTL）
+npm install -g claude-code-cache-fix
+node "$(npm root -g)/claude-code-cache-fix/proxy/server.mjs" &
+
+# 2. 起 claude-proxy，把上游指向 cache-fix
+CACHE_PROXY_URL=http://127.0.0.1:9801 node proxy.mjs
+```
+
+这样每个 spawn 出来的 `claude -p` 都会带 `ANTHROPIC_BASE_URL=http://127.0.0.1:9801`，走缓存代理。想调回 5 分钟就在起 cache-fix 时设 `CACHE_FIX_TTL_MAIN=5m`。
 
 ## 接入方式
 

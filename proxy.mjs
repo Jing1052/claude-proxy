@@ -8,6 +8,10 @@ import { spawn } from 'child_process';
 const PORT = parseInt(process.env.PROXY_PORT || '8792');
 const AUTH_TOKEN = process.env.PROXY_AUTH_TOKEN || '';
 const CLAUDE_CWD = process.env.CLAUDE_CWD || '/opt/butter-web';
+// Route the spawned `claude -p` upstream through a cache proxy (e.g. claude-code-cache-fix
+// on http://127.0.0.1:9801) so its Anthropic requests get a stable, cache-hitting prefix
+// and 1h cache_control TTL. Empty = talk to Anthropic directly (no change in behaviour).
+const CACHE_PROXY_URL = process.env.CACHE_PROXY_URL || '';
 
 function readBody(req) {
   return new Promise((res, rej) => {
@@ -65,7 +69,9 @@ const server = createServer(async (req, res) => {
     }
     if (model && model !== 'claude-sonnet-4-6') args.push('--model', model);
 
-    const child = spawn('claude', args, { stdio: ['pipe', 'pipe', 'pipe'], cwd: CLAUDE_CWD });
+    const childEnv = { ...process.env };
+    if (CACHE_PROXY_URL) childEnv.ANTHROPIC_BASE_URL = CACHE_PROXY_URL;
+    const child = spawn('claude', args, { stdio: ['pipe', 'pipe', 'pipe'], cwd: CLAUDE_CWD, env: childEnv });
     child.stdin.write(prompt);
     child.stdin.end();
 
@@ -142,5 +148,5 @@ const server = createServer(async (req, res) => {
 
 server.listen(PORT, '127.0.0.1', () => {
   console.log(`Claude Proxy → http://127.0.0.1:${PORT}/v1/messages`);
-  console.log(`cwd: ${CLAUDE_CWD} | auth: ${AUTH_TOKEN ? 'enabled' : 'disabled'}`);
+  console.log(`cwd: ${CLAUDE_CWD} | auth: ${AUTH_TOKEN ? 'enabled' : 'disabled'} | cache-proxy: ${CACHE_PROXY_URL || 'off (direct to Anthropic)'}`);
 });
